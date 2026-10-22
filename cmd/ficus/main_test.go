@@ -30,6 +30,9 @@ func isolate(t *testing.T, commands ...string) string {
 	t.Setenv("FICUS_CARAPACE", filepath.Join(dir, "no-carapace"))
 	t.Setenv("FICUS_CONFIG", filepath.Join(dir, "none.toml"))
 	t.Setenv("FICUS_EXTRA_COMMANDS", "")
+	// Glyphs follow the terminal (TERM=linux, a non-UTF-8 locale) unless pinned;
+	// the expected output is written with the Unicode set.
+	t.Setenv("FICUS_ASCII", "off")
 	for _, k := range []string{"FICUS_MIN_INPUT", "FICUS_GROUPS", "FICUS_RECENT", "FICUS_GHOST", "FICUS_ROWS", "NO_COLOR"} {
 		t.Setenv(k, "")
 	}
