@@ -30,13 +30,20 @@ export function checkOmpSkills(): string[] {
     const name = /^name:\s*(\S+)/m.exec(frontmatter)?.[1];
     if (name !== dir) issues.push(`${path}: frontmatter name '${name ?? ""}' must equal its directory '${dir}'`);
     if (!/^description:\s*\S/m.test(frontmatter)) issues.push(`${path}: frontmatter has no description`);
-    const enforcedBy = /^enforced-by:\s*\[([^\]]*)\]/m.exec(frontmatter)?.[1] ?? "";
-    for (const hook of enforcedBy.split(",").map((entry) => entry.trim().replace(/["']/g, "")).filter(Boolean)) {
+    for (const hook of enforcedBy(frontmatter)) {
       const exists = ["pre", "post"].some((kind) => readText(`.omp/hooks/${kind}/${hook}.ts`) !== null);
       if (!exists) issues.push(`${path}: enforced-by lists '${hook}', which is not a hook`);
     }
   }
   return issues;
+}
+
+/** `enforced-by` as a flow list (`[a, b]`) or a block list (`- a` lines under the key). */
+function enforcedBy(frontmatter: string): string[] {
+  const flow = /^enforced-by:[ \t]*\[([^\]]*)\]/m.exec(frontmatter)?.[1];
+  const block = /^enforced-by:[ \t]*\n((?:[ \t]*-[ \t]+\S[^\n]*\n?)+)/m.exec(frontmatter)?.[1];
+  const raw = flow !== undefined ? flow.split(",") : (block ?? "").split("\n").map((line) => line.replace(/^\s*-\s+/, ""));
+  return raw.map((entry) => entry.trim().replace(/["']/g, "")).filter(Boolean);
 }
 
 const spec: PostCheck = {

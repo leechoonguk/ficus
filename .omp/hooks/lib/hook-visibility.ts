@@ -19,17 +19,16 @@
  *   3. a stderr line, so a CLI run and the runtime log both carry it.
  *
  * The crash is reported, never rethrown: one broken hook must not decide what
- * the other 34 get to say. `check-omp-hooks` requires every post hook to route
+ * the others get to say. `check-omp-hooks` requires every post hook to route
  * its handler body through here.
  */
 // @ts-expect-error — Node builtin, not project-compiled
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 // @ts-expect-error — Node builtin, not project-compiled
 import { dirname, join } from "node:path";
 import { record, type Outcome } from "./hook-metrics.ts";
+import { projectRoot } from "./hook-project-root.ts";
 
-const cwd = process.cwd();
-const projectRoot = existsSync(join(cwd, ".omp")) ? cwd : join(cwd, "..");
 const crashLog = join(projectRoot, ".omp", "state", "hook-crash.log");
 
 /**

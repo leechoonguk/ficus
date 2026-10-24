@@ -27,17 +27,26 @@ jobs:
       - name: Test
         run: go test -tags release ./cmd/... ./internal/... ./shell/...
 
-  # The harness checks (.omp/hooks/post) and the release config: a release
-  # (make release) requires this workflow green for the commit it tags.
+  # The whole gate (`make verify`: the harness checks in .omp/hooks/post, lint, the
+  # hermetic tests) and the release config: a release (make release) requires this
+  # workflow green for the commit it tags. Running `make verify` rather than a list of
+  # checks means a check added to the gate is a CI check too (check-makefiles asserts it).
   release-config:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Harness checks
-        run: make check-makefiles check-omp-hooks check-omp-rules check-omp-skills check-release check-english
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+      - name: Gate
+        run: make verify
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"

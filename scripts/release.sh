@@ -61,6 +61,13 @@ bump=${1:-}
 case $bump in patch | minor | major) ;; *) die "usage: make release bump=patch|minor|major" ;; esac
 command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) is required"
 gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login)"
+# A token without the `workflow` scope has a push of .github/workflows files rejected (the
+# first publish was). Classic tokens list their scopes; a token that lists none (fine-grained,
+# GH_TOKEN) is not judged here.
+scopes=$(gh auth status 2>&1 | sed -n 's/.*Token scopes: //p')
+if [ -n "$scopes" ]; then
+	case $scopes in *workflow*) ;; *) die "the gh token has no 'workflow' scope ($scopes); run: gh auth refresh -s workflow" ;; esac
+fi
 
 # ── 1. The commit may be released ────────────────────────────────────────────
 branch=$(git rev-parse --abbrev-ref HEAD)

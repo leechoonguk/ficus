@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 // @ts-expect-error — Node builtin, not project-compiled
 import { dirname, join, normalize } from "node:path";
 import { registerPostCheck, runCheckCli, type PostCheck } from "../lib/hook-post-check.ts";
-import { projectRoot, readText, walkFiles } from "../lib/hook-repo.ts";
+import { readText, walkFiles } from "../lib/hook-repo.ts";
+import { projectRoot } from "../lib/hook-project-root.ts";
 
 /**
  * Check-Omp-Hooks Post Hook
@@ -20,6 +21,10 @@ import { projectRoot, readText, walkFiles } from "../lib/hook-repo.ts";
  *      a hook that exists — a stale id disables nothing and hides the drift.
  *   4. Every relative `.ts` import resolves, and every lib is imported by someone:
  *      an unresolved import kills the hook at load; an orphan lib is dead code.
+ *   5. A pre hook wraps its `tool_call` handler in `recordedBlocks("<its file name>", …)`,
+ *      so every block it issues reaches `make hook-report`.
+ *   6. The project root is the location of `lib/hook-project-root.ts` (import.meta.url);
+ *      no hook, lib or extension reads the session's working directory for a root.
  */
 
 export function checkOmpHooks(): string[] {
@@ -49,6 +54,9 @@ export function checkOmpHooks(): string[] {
       if (!/^export default function \w+\(pi\b/m.test(source) || !source.includes(`"tool_call"`)) {
         issues.push(`${path}: a pre hook default-exports function (pi) and handles "tool_call"`);
       }
+      if (!source.includes(`pi.on("tool_call", recordedBlocks("${name}", `)) {
+        issues.push(`${path}: wrap the tool_call handler in recordedBlocks("${name}", …) — blocks are recorded for make hook-report`);
+      }
     }
 
     for (const m of source.matchAll(/^import\s[^"']*["'](\.{1,2}\/[^"']+\.ts)["']/gm)) {
@@ -64,11 +72,49 @@ export function checkOmpHooks(): string[] {
     }
   }
   for (const path of files) {
-    // A `.d.ts` is ambient: tsconfig includes it, nothing imports it.
+    // A `.d.ts` is ambient (globals for editors; no gate compiles it), so nothing imports it.
     if (path.startsWith(".omp/hooks/lib/") && !path.endsWith(".d.ts") && !imported.has(path)) {
-      issues.push(`${path}: no hook or extension imports it — delete it or wire it`);
+      issues.push(`${path}: no hook imports it — delete it or wire it`);
     }
   }
+  issues.push(...checkProjectRootDerivation(files));
+  return issues;
+}
+
+/**
+ * Project-root contract — a hook judges **its own** project. The root is the location of
+ * `lib/hook-project-root.ts`; the session's working directory is where the tool runs, which
+ * is another project when a sibling's session loads these hooks. A hook that derives a path
+ * from it judges the sibling's files by this project's policy: blocked writes, and state
+ * files created in the wrong tree. Only a cwd the *event* carries may be read, as a location,
+ * through the helper's `toolPath` / `commandRunsOutsideProject`.
+ * The pattern is assembled from pieces so this file does not match itself.
+ */
+function checkProjectRootDerivation(files: string[]): string[] {
+  const issues: string[] = [];
+  const sessionCwd = new RegExp("process\\.c" + "wd\\s*\\(|\\b\\w*[cC]tx\\??\\.c" + "wd\\b");
+  const helper = ".omp/hooks/lib/hook-project-root.ts";
+  for (const path of files) {
+    if (!path.startsWith(".omp/hooks/") && !path.startsWith(".omp/extensions/")) continue;
+    // Block comments are emptied but keep their newlines, so a reported line is the file's line.
+    const code = (readText(path) ?? "").replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ""));
+    if (path === helper) {
+      if (!/import\.meta\.url/.test(code.replace(/^\s*\/\/.*$/gm, ""))) {
+        issues.push(`${path}: the project root must come from this file's own location (import.meta.url), not from the session`);
+      }
+      continue;
+    }
+    code.split("\n").forEach((line, index) => {
+      if (sessionCwd.test(line.replace(/^\s*\/\/.*$/, ""))) {
+        issues.push(
+          `${path}:${index + 1}: derives a path from the session's working directory — use projectRoot / ` +
+            "toolPath() from lib/hook-project-root.ts; the root is the hook's own location, " +
+            "because a sibling project's session loads these hooks too (omp-conventions.md, Project root)",
+        );
+      }
+    });
+  }
+  if (!files.includes(helper)) issues.push(`${helper}: missing — every hook needs the one project-root helper`);
   return issues;
 }
 

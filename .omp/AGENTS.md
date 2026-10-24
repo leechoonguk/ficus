@@ -20,15 +20,17 @@ scripts/release.sh    `make release` / `make unrelease`
 scripts/go.sh         the go command `make` builds with (fetches the go.mod version if needed)
 .github/workflows/    ci (tests on 3 OSes), release (tag → GoReleaser), verify-release
 Makefile              every command; `make help`; table in rule://root-makefile
-.omp/                 harness: hooks (pre blocks, post checks), rules, skills
+.omp/                 harness: hooks (pre blocks + probes.json, post checks), rules, skills
 ```
 
 ## Commands
 
-`make build`, `make test`, `make verify` (the gate). `make install` never builds: it
-installs `bin/` after `make build`, else the latest release, so install your changes
-with `make build && make install`. Publishing only when asked: `make commit` /
-`make push` (rule://root-git-workflow), `make release bump=…` (rule://release).
+`make build`, `make test` (hermetic), `make verify` (the gate; CI runs the same). Go always
+runs through make: `strict-command-routing` blocks `go test` and `go build` without `-o`.
+`make install` never builds: it installs `bin/` after `make build`, else the latest release,
+so install your changes with `make build && make install`. Publishing only when asked:
+`make commit` / `make push` (rule://root-git-workflow), `make release bump=…` (rule://release).
+`make hook-report` shows which pre hooks blocked what (friction measure).
 
 ## Versions and releases
 

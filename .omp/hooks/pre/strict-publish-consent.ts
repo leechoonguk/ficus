@@ -1,6 +1,8 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import type { BranchEntry } from "../lib/hook-publish-consent.ts";
 import { publishConsent, releaseConsent } from "../lib/hook-publish-consent.ts";
+import { recordedBlocks } from "../lib/hook-metrics.ts";
+import { commandRunsOutsideProject, eventWithCwd } from "../lib/hook-project-root.ts";
 
 /**
  * Publishing without being asked, blocked at the tool boundary.
@@ -20,22 +22,36 @@ import { publishConsent, releaseConsent } from "../lib/hook-publish-consent.ts";
  * as an agent action — `strict-release-route.ts` sends them through make.
  */
 
-// The anchor includes quotes and backticks: in an eval body (execSync("git push")) shell separators alone do not mark the start.
-const RELEASE = /(?:^|[&|;()"'`]\s*)make\s+(?:-\S+\s+)*(?:release|unrelease)\b/;
+// A shell command starts after a separator. In an eval body the command sits inside a string
+// literal (execSync("git push")), where a quote or backtick also starts one — but not in bash,
+// where `echo "git push is listed"` is prose.
+const START = String.raw`(?:^|[\n&|;()]\s*)`;
+const EVAL_START = String.raw`(?:^|[\n&|;()"'\x60]\s*)`;
 
-const PUBLISH =
-  /(?:^|[&|;()"'`]\s*)(?:sudo\s+)?(?:git(?:\s+-\S+(?:\s+\S+)?)*\s+(?:commit|push)|make\s+(?:-\S+\s+)*(?:commit|push)\b)/;
+function commands(start: string): { release: RegExp; publish: RegExp } {
+  return {
+    release: new RegExp(`${start}make\\s+(?:-\\S+\\s+)*(?:release|unrelease)\\b`),
+    publish: new RegExp(
+      `${start}(?:sudo\\s+)?(?:git(?:\\s+-\\S+(?:\\s+\\S+)?)*\\s+(?:commit|push)|make\\s+(?:-\\S+\\s+)*(?:commit|push)\\b)`,
+    ),
+  };
+}
+
+const SHELL_COMMANDS = commands(START);
+const EVAL_COMMANDS = commands(EVAL_START);
 
 export default function strictPublishConsent(pi: ExtensionAPI): void {
-  type PublishEvent = { toolName?: string; input?: Record<string, unknown> };
-  type PublishContext = { sessionManager?: { getBranch?: () => BranchEntry[] } };
+  type PublishEvent = { toolName?: string; cwd?: string; input?: Record<string, unknown> };
+  type PublishContext = { cwd?: string; sessionManager?: { getBranch?: () => BranchEntry[] } };
 
-  // ctx-ok: deciding consent needs the session branch (sessionManager.getBranch) — not on the event.
+  // Deciding consent needs the session branch (sessionManager.getBranch) — not on the event.
   // Every access is optional chaining, so it cannot throw (?? null below).
-  pi.on("tool_call", (event: PublishEvent, ctx: PublishContext) => {
+  pi.on("tool_call", recordedBlocks("strict-publish-consent", (event: PublishEvent, ctx: PublishContext) => {
     // bash is not the only channel — a push also leaves through an eval body (subprocess.run/
     // execSync; a sandbox audit found 32% of routing bypasses in eval). Same decision on both.
     if (event.toolName !== "bash" && event.toolName !== "eval") return;
+    // A command that runs in a sibling project is that project's consent business.
+    if (commandRunsOutsideProject(event.input, eventWithCwd(event, ctx))) return;
     const body = String(event.input?.command ?? event.input?.code ?? "");
     // An argv list (subprocess.run(["git","push"…])) is not one string — decide on an exec
     // function together with the target tokens (the same contract as strict-verified-git).
@@ -43,6 +59,7 @@ export default function strictPublishConsent(pi: ExtensionAPI): void {
       && /\b(execSync|exec|spawnSync|spawn|subprocess\.(?:run|call|check_call|Popen)|os\.system|popen)\b/.test(body)
       && /["'`]git["'`]/.test(body)
       && /["'`](commit|push)\b/.test(body);
+    const { release: RELEASE, publish: PUBLISH } = event.toolName === "eval" ? EVAL_COMMANDS : SHELL_COMMANDS;
     // A dry run (`make release … DRY_RUN=1`) checks and prints, it publishes nothing.
     const release = RELEASE.test(body) && !(/\bmake\s[^\n;&|]*\brelease\b[^\n;&|]*\bDRY_RUN=1\b/.test(body) && !/\bunrelease\b/.test(body));
     if (!PUBLISH.test(body) && !evalPublish && !release) return;
@@ -77,5 +94,5 @@ export default function strictPublishConsent(pi: ExtensionAPI): void {
         `publish blocked: ${verdict.reason}. Report the work and ask; ` +
         "when the user asks, `make commit m=\"...\"` and `make push` run the gate first.",
     };
-  });
+  }));
 }

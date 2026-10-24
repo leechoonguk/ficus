@@ -36,6 +36,10 @@ func isolate(t *testing.T, commands ...string) string {
 	for _, k := range []string{"FICUS_MIN_INPUT", "FICUS_GROUPS", "FICUS_RECENT", "FICUS_GHOST", "FICUS_ROWS", "NO_COLOR"} {
 		t.Setenv(k, "")
 	}
+	// The menu draws ASCII outside a UTF-8 locale and on the Linux console: pin what the
+	// assertions on its glyphs assume instead of inheriting the host's (make test runs in C).
+	t.Setenv("LC_ALL", "en_US.UTF-8")
+	t.Setenv("TERM", "xterm-256color")
 	return dir
 }
 

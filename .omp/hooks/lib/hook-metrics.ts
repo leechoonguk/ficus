@@ -1,55 +1,52 @@
 /**
- * Hook self-measurement — what the 36 post hooks actually cost and actually say.
+ * Hook self-measurement — what the hooks cost, what they say, and what they refuse.
  *
- * Until now every claim about hook behaviour was an estimate: "a few hundred ms
- * per edit", "34 checks passed" (7 of them dormant), "some hook may be dead".
- * `guarded()` already wraps every post hook's `tool_result` body, so it is the
- * one place that sees every run, its duration, and its outcome — measuring
- * there costs one `Date.now()` pair and needs no change in any hook.
+ * Everything goes to `<projectRoot>/.omp/state/hook-metrics.jsonl` (gitignored; the
+ * root comes from hook-project-root.ts, never from the session's cwd) and is read
+ * back by `make hook-report`. Two kinds of record:
  *
- * Records are aggregated in memory and flushed as one JSON line to
- * `.omp/state/hook-metrics.jsonl` (gitignored) at most every FLUSH_INTERVAL_MS,
- * so a session of 500 tool calls writes a bounded number of lines instead of
- * 18,000 records.
+ * **Pre-hook blocks** (`recordBlock`, `recordedBlocks`). Every pre hook wraps its
+ * `tool_call` handler in `recordedBlocks`, so each refusal is one appended line:
+ * hook, tool, the head of the reason, milliseconds. A block is the harness's
+ * friction on the agent, and until it was recorded nobody could see how much: a
+ * wrong project root once blocked about 40 writes over two days with no trace but
+ * the transcript. The report lists blocks per hook and the most frequent reasons,
+ * so a hook that fires more than it should shows up as a number.
  *
- * Measured, not assumed: the runtime loads **each hook in its own module
- * instance**, so this module's state is per hook, not per session — one flushed
- * snapshot carries exactly one hook, and a 36-hook session start produces 36
- * writer ids within the same second. `make hook-report` therefore keeps the
- * newest snapshot per writer and sums across them.
+ * **Post-hook runs** (`record`, called by `guarded()` in hook-visibility.ts).
+ * Records are aggregated in memory and flushed as one JSON snapshot at most every
+ * FLUSH_INTERVAL_MS, so a session of 500 tool calls writes a bounded number of
+ * lines. These hooks are listed in `config.yml` `disabledExtensions`: per tool call
+ * they do **not** run, they run as CLIs (`make verify`) which bypass `guarded()`.
+ * The post-hook section of the report is therefore empty unless a session enables
+ * them; the CLI-only design is deliberate (rule://omp-conventions), the blocks are
+ * the measurement that always fills in.
  *
- * Outcomes are the three the wrapper can observe honestly: `quiet` (ran, found
- * nothing), `warned` (returned a notice), and `crashed`. Whether a run was
- * filtered out by the hook's own read-only tool guard is *not* inferred — each
- * hook owns a different filter — so the report separates `runs` from `worked`
- * (a run that took at least a millisecond, i.e. actually touched the tree). A
- * hook that never leaves `quiet` while its rule is being violated is the
- * failure this measurement exists to expose.
+ * The runtime loads **each hook in its own module instance**, so this module's
+ * in-memory state is per hook, not per session: one flushed snapshot carries one
+ * hook. `make hook-report` keeps the newest snapshot per writer id and sums across
+ * them. A block line is written at once and carries no writer id.
  *
- * Two counters answer the questions the outcome triple cannot. **warned→fixed**
- * keys an open finding by the file the tool call named, so a warning counts as
- * resolved only when the same hook goes quiet on a later write to *that* file —
- * without the file key, a warning on A followed by an edit to B reads as a fix.
- * **Rule access** counts what actually reaches the model through the rule
- * channel: `rule://<name>` and `.omp/rules/<name>.md` are the same content
- * behind two doors, and a session that edits the rule it read was authoring it,
- * not being guided by it. Measured before building this: 74 of 661 rule reads
- * across 87 sessions used `rule://`, and 443 of them were authoring — counting
- * either door alone, or reads without the authoring split, reports a channel
- * that is not the one being used.
- *
- * Both are recorded from `guarded()`, which sees every run; the rule counter is
- * keyed to one owning hook because 36 hook module instances would otherwise
- * count each read 36 times.
+ * Post outcomes are the three the wrapper can observe honestly: `quiet` (ran,
+ * found nothing), `warned` (returned a notice) and `crashed`. The report separates
+ * `runs` from `worked` (a run that took at least a millisecond, i.e. actually
+ * touched the tree). **warned→fixed** keys an open finding by the file the tool
+ * call named, so a warning counts as resolved only when the same hook goes quiet
+ * on a later write to *that* file. **Rule access** counts what reaches the model
+ * through the rule channel (`rule://<name>` and `.omp/rules/<name>.md` are the same
+ * content behind two doors; a session that edits the rule it read was authoring
+ * it) and is keyed to one owning hook so each read is counted once. Like the other
+ * post counters it only fills in when the owning hook runs per call.
  */
 // @ts-expect-error — Node builtin, not project-compiled
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 // @ts-expect-error — Node builtin, not project-compiled
 import { dirname, join } from "node:path";
+import { projectRoot } from "./hook-project-root.ts";
 
-const cwd = process.cwd();
-const projectRoot = existsSync(join(cwd, ".omp")) ? cwd : join(cwd, "..");
 const metricsLog = join(projectRoot, ".omp", "state", "hook-metrics.jsonl");
+// A block line keeps this much of its reason; the full text is in the transcript.
+const REASON_HEAD_CHARS = 100;
 
 /** A flush per tool call would dominate the very latency being measured. */
 const FLUSH_INTERVAL_MS = 15_000;
@@ -57,7 +54,7 @@ const FLUSH_INTERVAL_MS = 15_000;
 /** A run this slow is the reason an edit felt slow — worth counting on its own. */
 const SLOW_RUN_MS = 250;
 
-/** The rule channel's owning hook — recording from all 36 multiplies every read. */
+/** The rule channel's owning hook — recording from every hook would multiply each read. */
 const RULE_CHANNEL_OWNER = "check-omp-rules";
 
 /** Tools whose arguments name the file a finding is about. */
@@ -239,13 +236,74 @@ function readSnapshots(): Snapshot[] {
   for (const line of readFileSync(metricsLog, "utf-8").split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const snapshot = JSON.parse(line) as Snapshot;
-      newest.set(snapshot.pid, snapshot);
+      const parsed = JSON.parse(line) as Snapshot & { kind?: string };
+      if (parsed.kind === "block") continue;
+      newest.set(parsed.pid, parsed);
     } catch {
       continue;
     }
   }
   return [...newest.values()];
+}
+
+/** One refused tool call, as `recordBlock` persists it. */
+type BlockRecord = { kind: "block"; at: string; hook: string; tool: string; reason: string; ms: number };
+
+/**
+ * Records one pre-hook block as its own line, at once: a block is rare, and the
+ * session may end before any interval flush. Never throws — measurement must not
+ * be able to change a verdict.
+ */
+export function recordBlock(hookName: string, toolName: string | undefined, reason: string, elapsedMs: number): void {
+  // check-omp-probes feeds fake events through the real hooks; those blocks are not friction.
+  if (process.env.OMP_HOOK_PROBE === "1") return;
+  try {
+    const entry: BlockRecord = {
+      kind: "block",
+      at: new Date().toISOString(),
+      hook: hookName,
+      tool: toolName ?? "?",
+      reason: reason.replace(/\s+/g, " ").trim().slice(0, REASON_HEAD_CHARS),
+      ms: Math.round(elapsedMs),
+    };
+    mkdirSync(dirname(metricsLog), { recursive: true });
+    appendFileSync(metricsLog, `${JSON.stringify(entry)}\n`);
+  } catch {
+    // Losing a metrics line must never surface as a hook failure.
+  }
+}
+
+/**
+ * Wraps a pre hook's `tool_call` handler so every `{ block: true }` verdict goes
+ * through `recordBlock`. The verdict is returned unchanged; a throw propagates
+ * exactly as without the wrapper.
+ */
+export function recordedBlocks<Event extends { toolName?: string }, Context>(
+  hookName: string,
+  handler: (event: Event, ctx: Context) => unknown,
+): (event: Event, ctx: Context) => unknown {
+  return (event: Event, ctx: Context): unknown => {
+    const started = Date.now();
+    const verdict = handler(event, ctx);
+    const blocked = verdict as { block?: unknown; reason?: unknown } | null | undefined;
+    if (blocked?.block === true) recordBlock(hookName, event.toolName, String(blocked.reason ?? ""), Date.now() - started);
+    return verdict;
+  };
+}
+
+function readBlocks(): BlockRecord[] {
+  if (!existsSync(metricsLog)) return [];
+  const blocks: BlockRecord[] = [];
+  for (const line of readFileSync(metricsLog, "utf-8").split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const parsed = JSON.parse(line) as Partial<BlockRecord>;
+      if (parsed.kind === "block") blocks.push(parsed as BlockRecord);
+    } catch {
+      continue;
+    }
+  }
+  return blocks;
 }
 
 function totals(snapshots: Snapshot[]): Map<string, Counters> {
@@ -343,12 +401,13 @@ function ruleChannel(snapshots: Snapshot[]): string[] {
   return lines;
 }
 
-function report(): string[] {
+function postHookReport(): string[] {
   const snapshots = readSnapshots();
   if (snapshots.length === 0) {
     return [
-      "    no hook runs recorded yet — post hooks record through guarded() in the",
-      "    session that loaded them, so this fills in after the next session's edits",
+      "    no post-hook runs recorded — post checks are disabled per tool call (config.yml",
+      "    disabledExtensions) and run as CLIs through make verify, so guarded() only records",
+      "    in a session that enables them",
     ];
   }
 
@@ -404,6 +463,43 @@ function report(): string[] {
     lines.push(`    CRASHED: ${crashed.map(([name, entry]) => `${name} x${entry.crashed}`).join(", ")} — see .omp/state/hook-crash.log`);
   }
   return lines;
+}
+
+/** Blocks per hook and the most frequent reasons — the friction the harness put on the agent. */
+function blockReport(): string[] {
+  const blocks = readBlocks();
+  if (blocks.length === 0) return ["    no pre-hook blocks recorded yet"];
+
+  const perHook = new Map<string, { blocks: number; ms: number; maxMs: number }>();
+  const reasons = new Map<string, number>();
+  for (const block of blocks) {
+    const entry = perHook.get(block.hook) ?? { blocks: 0, ms: 0, maxMs: 0 };
+    entry.blocks += 1;
+    entry.ms += block.ms;
+    entry.maxMs = Math.max(entry.maxMs, block.ms);
+    perHook.set(block.hook, entry);
+    const key = `${block.hook}: ${block.reason}`;
+    reasons.set(key, (reasons.get(key) ?? 0) + 1);
+  }
+
+  const lines = [
+    `    pre-hook blocks: ${blocks.length} from ${blocks[0].at.slice(0, 10)} to ${blocks[blocks.length - 1].at.slice(0, 10)}`,
+    `    ${"hook".padEnd(42)}${"blocks".padStart(8)}${"totalMs".padStart(9)}${"maxMs".padStart(8)}`,
+  ];
+  for (const [hookName, entry] of [...perHook.entries()].sort((left, right) => right[1].blocks - left[1].blocks)) {
+    lines.push(
+      `    ${hookName.padEnd(42)}${String(entry.blocks).padStart(8)}${String(entry.ms).padStart(9)}${String(entry.maxMs).padStart(8)}`,
+    );
+  }
+  lines.push("    top reasons:");
+  for (const [reason, count] of [...reasons.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5)) {
+    lines.push(`      ${String(count).padStart(4)}x ${reason}`);
+  }
+  return lines;
+}
+
+function report(): string[] {
+  return [...postHookReport(), ...blockReport()];
 }
 
 // Direct execution (make hook-report): print what the hooks actually did.

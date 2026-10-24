@@ -34,9 +34,10 @@ alwaysApply: false
 `make release bump=patch|minor|major` (procedure: the `release` skill):
 
 1. `make verify`.
-2. `scripts/release.sh` refuses unless: on `main`, the worktree is clean, HEAD is
-   `origin/main`, the `ci` workflow passed for that exact commit (it waits while it
-   runs), the commit is not already released, the next tag does not exist.
+2. `scripts/release.sh` refuses unless: `gh` is logged in with the `workflow` scope (when
+   the token lists its scopes), on `main`, the worktree is clean, HEAD is `origin/main`,
+   the `ci` workflow passed for that exact commit (it waits while it runs), the commit
+   is not already released, the next tag does not exist.
 3. Tags the next version, pushes the tag, waits for the `release` workflow.
 4. Checks the release has every file `.goreleaser.yaml` publishes.
 5. Runs `verify-release` for the version: install.sh on Ubuntu and macOS, the .deb,
@@ -47,6 +48,12 @@ Before releasing a change to how the menu looks or behaves, re-record the README
 recording with `make demo` and commit it: the release prints a note (it does not
 block) when the drawing code (`shell/`, `render.go`, `theme.go`, `output.go`,
 `docs/demo.tape`) changed since the last tag and `docs/demo.gif` did not.
+
+A release of user-facing changes is reviewed first by someone who did not write them (a
+reviewer subagent or the user): the author's own checks cover the happy paths in tmux,
+and the independent review of the first version found 24 defects the author had not
+(see the `release` skill). The release script cannot tell whether that happened; the
+skill's Before list asks for it.
 
 `DRY_RUN=1` runs every check of step 2 and prints the version and commits, without
 tagging. It publishes nothing, so it needs no release request — run it first when unsure.

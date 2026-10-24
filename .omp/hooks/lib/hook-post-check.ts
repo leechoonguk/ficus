@@ -8,8 +8,8 @@
  *   - as a CLI (`node .omp/hooks/post/check-<name>.ts`, run by `make check-<name>`
  *     and by `make verify`), exiting 1 on any issue.
  *
- * fast-api-standard repeats this body in every hook; here it lives once, so a
- * check cannot drift from the contract (`check-omp-hooks` requires both calls).
+ * The body lives here once, not in every hook, so a check cannot drift from the
+ * contract (`check-omp-hooks` requires both calls).
  */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { buildSafeWarning, resetSuppression, wrapWarning } from "./hook-safety-guard.ts";

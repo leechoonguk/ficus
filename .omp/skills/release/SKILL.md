@@ -35,7 +35,19 @@ make demo
    fix `docs/demo.tape` and record again. Commit the recording (`commit` skill) so
    it is part of the released commit. The dry run below prints a note when the
    drawing code changed and the recording did not.
-4. Dry run — every check, no tag:
+4. Independent review for user-facing changes (the menu, keys, setup, installers —
+   anything a user sees or that touches their startup files). Self-verification covers
+   happy paths; the first review of the shell integrations found 24 defects after "done
+   and verified" (`$?` clobbered by the prompt hook, uninstall not byte-exact, temp-file
+   leaks), a second round found 6 more. Start a reviewer subagent that did not write the
+   change, give it the diff since the last tag, and require each finding tagged
+   `REPRODUCED` (shown with a command and its output) or `INFERRED`. Fix what is
+   reproduced, rerun `make verify`, and commit before the release. The subagent prompt
+   carries the cleanup duty: remove what it installed or started (containers, images,
+   temp directories, processes) and nothing else, and use `HOME=$(mktemp -d)`, never the
+   real home.
+5. Dry run — checks the `gh` login and its `workflow` scope, CI, the version, the demo
+   note; no tag:
 
 ```bash
 make release bump=patch DRY_RUN=1

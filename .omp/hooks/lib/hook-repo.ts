@@ -6,9 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 // @ts-expect-error — Node builtin, not project-compiled
 import { join } from "node:path";
-import { resolveProjectRoot, WALK_EXCLUDES } from "./hook-project-root.ts";
-
-export const projectRoot = resolveProjectRoot();
+import { projectRoot, WALK_EXCLUDES } from "./hook-project-root.ts";
 
 /** File contents, or null when absent — a check reports the absence itself. */
 export function readText(relPath: string): string | null {

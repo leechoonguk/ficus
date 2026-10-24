@@ -1,4 +1,4 @@
-# Project-local OMP settings (harness ported from ~/Workspace/RL).
+# Project-local OMP settings.
 # See `omp://settings.md` for the full catalog and precedence rules.
 
 # ── Post hooks: disabled per tool call, run once as the closing gate ──────────
@@ -16,5 +16,6 @@ disabledExtensions:
   - hook:post:check-omp-hooks:check-omp-hooks.ts
   - hook:post:check-omp-rules:check-omp-rules.ts
   - hook:post:check-omp-skills:check-omp-skills.ts
+  - hook:post:check-omp-probes:check-omp-probes.ts
   - hook:post:check-release:check-release.ts
   - hook:post:check-english:check-english.ts

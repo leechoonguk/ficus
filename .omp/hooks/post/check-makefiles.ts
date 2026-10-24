@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { registerPostCheck, runCheckCli, type PostCheck } from "../lib/hook-post-check.ts";
-import { parseMakefile, phonyTargets, readText, walkFiles } from "../lib/hook-repo.ts";
+import { parseMakefile, phonyTargets, readText, walkFiles, type MakeTarget } from "../lib/hook-repo.ts";
 
 /**
  * Check-Makefiles Post Hook
@@ -14,9 +14,13 @@ import { parseMakefile, phonyTargets, readText, walkFiles } from "../lib/hook-re
  *   4. Every `.omp/hooks/post/check-<x>.ts` has a `check-<x>` target that runs it,
  *      and that target is a prerequisite of `verify` — a check outside the gate is
  *      never run.
- *   5. root-makefile.md documents exactly the Makefile's targets.
+ *   5. root-makefile.md documents exactly the Makefile's targets, and each row's purpose
+ *      contains the first clause of the target's `## help` text — the two descriptions
+ *      of one target are one description, not two that drift.
  *   6. Every `make <target>` written in the harness (.omp/**) names a real target —
  *      an instruction that cannot be executed is worse than none.
+ *   7. CI runs `make verify`, so a check added to the gate is also a CI check; a
+ *      hand-written list of checks in ci.yml would silently miss the next one.
  */
 
 /** Words that read like targets in prose but name a pattern, not a command. */
@@ -66,6 +70,8 @@ export function checkMakefiles(): string[] {
   }
 
   issues.push(...documentedTargets(new Set(targets.keys())));
+  issues.push(...helpMatchesRows(targets));
+  issues.push(...ciRunsVerify());
   issues.push(...harnessReferences(new Set(targets.keys())));
   return issues;
 }
@@ -83,6 +89,40 @@ function documentedTargets(actual: Set<string>): string[] {
     if (!actual.has(name)) issues.push(`root-makefile.md: documents 'make ${name}', which is not a target`);
   }
   return issues;
+}
+
+/** The text before the first comma, semicolon, colon, parenthesis or dash. */
+function firstClause(text: string): string {
+  return text.split(/\s*(?:[,;:(]|\s[—-]\s)/)[0].trim();
+}
+
+/** Compared as words: case, backticks, emphasis and spacing do not count. */
+function words(text: string): string {
+  return text.replace(/[`*]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Each documented row's purpose contains its target's help text's first clause (names both when not). */
+function helpMatchesRows(targets: Map<string, MakeTarget>): string[] {
+  const rule = readText(".omp/rules/root-makefile.md") ?? "";
+  const issues: string[] = [];
+  for (const m of rule.matchAll(/^\|\s*`make ([\w-]+)[^`]*`\s*\|\s*(.*?)\s*\|\s*$/gm)) {
+    const help = targets.get(m[1])?.help;
+    if (help === undefined || help === null || help === "") continue;
+    const clause = firstClause(help);
+    if (!words(m[2]).includes(words(clause))) {
+      issues.push(`root-makefile.md: the row for 'make ${m[1]}' does not contain the help text's first clause — help: "${clause}"; row: "${m[2]}"`);
+    }
+  }
+  return issues;
+}
+
+/** `.github/workflows/ci.yml` runs the whole gate. */
+function ciRunsVerify(): string[] {
+  const ci = readText(".github/workflows/ci.yml");
+  if (ci === null) return [];
+  return /^\s*run:\s*make verify\s*$/m.test(ci)
+    ? []
+    : [".github/workflows/ci.yml: no step runs `make verify` — a check added to the gate would not run in CI"];
 }
 
 /** `make <target>` mentioned anywhere in the harness must be runnable. */

@@ -29,7 +29,7 @@ GENERATED  := $(CARAPACE)/pkg/actions/actions_generated.go
 SUBMODULES := $(CARAPACE)/go.mod third_party/fzf/go.mod
 
 .PHONY: all help build generate test lint verify dist demo install uninstall clean \
-	check-makefiles check-omp-hooks check-omp-rules check-omp-skills check-release check-english hook-report \
+	check-makefiles check-omp-hooks check-omp-rules check-omp-skills check-omp-probes check-release check-english hook-report \
 	commit push release unrelease
 
 all: build ## Build bin/ficus and bin/ficus-carapace (same as make build)
@@ -50,8 +50,18 @@ build: $(GENERATED) ## Build bin/ficus and bin/ficus-carapace for this machine
 	$(GO) build $(TAGS) $(LDFLAGS) -o bin/ficus ./cmd/ficus
 	$(GO) build $(TAGS) $(LDFLAGS) -o bin/ficus-carapace ./cmd/ficus-carapace
 
-test: $(GENERATED) ## Run the Go tests (engine, config, setup, shell integrations)
-	$(GO) test $(TAGS) ./cmd/... ./internal/... ./shell/...
+# Hermetic: a C locale, a temporary HOME and cache, no FICUS_* settings. Tests that read the
+# host's locale, home or cache directory passed here and failed in CI (localized shell
+# messages, a real recency store). Go's own caches keep their real location, so the build
+# cache and downloaded modules are reused.
+test: $(GENERATED) ## Run the Go tests (engine, config, setup, shell integrations) in a C locale with a temporary HOME and cache
+	@scratch=$$(mktemp -d); trap 'rm -rf "$$scratch"' EXIT; \
+	gocache=$$($(GO) env GOCACHE); gomodcache=$$($(GO) env GOMODCACHE); \
+	for v in $$(env | cut -d= -f1 | grep '^FICUS_'); do unset "$$v"; done; \
+	mkdir -p "$$scratch/home" "$$scratch/cache" "$$scratch/config"; \
+	LC_ALL=C HOME="$$scratch/home" XDG_CACHE_HOME="$$scratch/cache" XDG_CONFIG_HOME="$$scratch/config" \
+		GOCACHE="$$gocache" GOMODCACHE="$$gomodcache" \
+		$(GO) test $(TAGS) ./cmd/... ./internal/... ./shell/...
 
 lint: $(GENERATED) ## gofmt (no unformatted file) and go vet
 	@unformatted=$$("$$($(GO) env GOROOT)/bin/gofmt" -l $(GO_DIRS)); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
@@ -59,7 +69,7 @@ lint: $(GENERATED) ## gofmt (no unformatted file) and go vet
 
 # Harness checks first: they read the tree in milliseconds, so a wiring slip is
 # reported before the Go build and tests run.
-verify: check-makefiles check-omp-hooks check-omp-rules check-omp-skills check-release check-english lint test ## The gate: harness checks, lint, tests (fail-fast)
+verify: check-makefiles check-omp-hooks check-omp-rules check-omp-skills check-omp-probes check-release check-english lint test ## The gate: harness checks, lint, tests (fail-fast)
 
 # Release files for every platform in dist/, as a tag push publishes them
 # (.goreleaser.yaml), without publishing.
@@ -117,13 +127,16 @@ check-omp-rules: ## Check rule frontmatter, delivery channels and the check→ru
 check-omp-skills: ## Check skills are discoverable and cite real hooks
 	node .omp/hooks/post/check-omp-skills.ts
 
+check-omp-probes: ## Check every pre hook gives the verdict .omp/hooks/probes.json names for each probe
+	node .omp/hooks/post/check-omp-probes.ts
+
 check-release: ## Check release config, release script, installers and workflows name the same files
 	node .omp/hooks/post/check-release.ts
 
 check-english: ## Check documentation and code comments are English (proper nouns: rule://english)
 	node .omp/hooks/post/check-english.ts
 
-hook-report: ## Report what the post hooks cost and which never warned
+hook-report: ## Report pre-hook blocks and what the post hooks cost
 	node .omp/hooks/lib/hook-metrics.ts
 
 # ── Publish (only when the user asks — strict-publish-consent) ───────────────
