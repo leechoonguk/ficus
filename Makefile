@@ -141,12 +141,16 @@ hook-report: ## Report pre-hook blocks and what the post hooks cost
 
 # ── Publish (only when the user asks — strict-publish-consent) ───────────────
 
+# The message reaches the shell through the environment, never inside quotes and
+# never expanded by make: `m="fix: the hook's $$HOME"` arrives as typed.
+commit: export COMMIT_MESSAGE = $(value m)
+commit: export COMMIT_FILE = $(value f)
 commit: verify ## Commit the verified worktree (usage: make commit m="type(scope): subject" | make commit f=path/to/message)
-	@test -n '$(m)$(f)' || { echo 'usage: make commit m="type(scope): subject" | make commit f=<message file>' >&2; exit 2; }
-	@test -z '$(m)' -o -z '$(f)' || { echo 'usage: pass m= or f=, not both' >&2; exit 2; }
-	@test -z '$(f)' -o -f '$(f)' || { echo 'no such message file: $(f)' >&2; exit 2; }
+	@test -n "$$COMMIT_MESSAGE$$COMMIT_FILE" || { echo 'usage: make commit m="type(scope): subject" | make commit f=<message file>' >&2; exit 2; }
+	@test -z "$$COMMIT_MESSAGE" -o -z "$$COMMIT_FILE" || { echo 'usage: pass m= or f=, not both' >&2; exit 2; }
+	@test -z "$$COMMIT_FILE" -o -f "$$COMMIT_FILE" || { echo "no such message file: $$COMMIT_FILE" >&2; exit 2; }
 	@git add -A
-	@$(if $(f),git commit -q -F '$(f)',git commit -q -m '$(m)')
+	@if [ -n "$$COMMIT_FILE" ]; then git commit -q -F "$$COMMIT_FILE"; else git commit -q -m "$$COMMIT_MESSAGE"; fi
 	@git --no-pager log --oneline -1
 
 push: verify ## Push the current branch after the gate passes
