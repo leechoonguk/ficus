@@ -261,7 +261,15 @@ _ficus_accept() {
       __ficus_manual=0
     fi
     _ficus_close
+    local before=$BUFFER
     _ficus_fallthrough
+    # The key's own completion finished the word (`ompx` → `ompx `): open
+    # the next word's menu. LASTWIDGET now names that completion widget, so
+    # pre-redraw would not.
+    if [[ $BUFFER != "$before" ]] && _ficus_at_end && (( __ficus_cfg_auto && ! __ficus_off )); then
+      __ficus_last=$BUFFER
+      _ficus_request
+    fi
     return
   }
   # With nothing picked, Tab first inserts what all matches share.

@@ -5,6 +5,7 @@ package engine
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -87,6 +88,9 @@ func Parse(shell Shell, lbuffer string) *Context {
 	if len(c.Words) == 0 {
 		c.Words = []string{""}
 	}
+	if shell != Powershell {
+		c.Words = skipPrecommands(c.Words)
+	}
 
 	// Span counts runes, one per invalid UTF-8 byte; slice by bytes so such
 	// bytes (e.g. Latin-1 file names) survive in the rest of the line.
@@ -125,8 +129,79 @@ func Parse(shell Shell, lbuffer string) *Context {
 			cut = 2
 		}
 	}
+	if (c.Kind == KindArgument || c.Kind == KindFile) && strings.HasPrefix(c.Current[cut:], ".") {
+		// Completers list hidden entries only for a word that starts with
+		// a dot (.zshrc, ~/.config), so the dot is part of the fetch.
+		cut++
+	}
 	c.FetchPrefix, c.Pattern = c.Current[:cut], c.Current[cut:]
 	return c
+}
+
+// precommands are the words that run the command after them: reserved
+// words, and wrappers with the options that take a value (as a separate
+// word) and the operands before the command (timeout's duration).
+var (
+	reserved    = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true, "do": true, "!": true, "{": true, "time": true, "coproc": true, "noglob": true, "nocorrect": true, "builtin": true}
+	precommands = map[string]struct {
+		valueOpts string // single-letter options that take the next word
+		operands  int    // words before the command
+	}{
+		"sudo":       {valueOpts: "ugCDprtUT"},
+		"doas":       {valueOpts: "uC"},
+		"env":        {valueOpts: "uCPS"},
+		"nohup":      {},
+		"nice":       {valueOpts: "n"},
+		"timeout":    {valueOpts: "sk", operands: 1},
+		"command":    {},
+		"exec":       {valueOpts: "a"},
+		"xargs":      {valueOpts: "IJLnPsdEaRS"},
+		"caffeinate": {valueOpts: "tw"},
+	}
+	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+)
+
+// skipPrecommands drops what precedes the command a completer should see:
+// assignments (FOO=1 git), reserved words (if git, { git) and wrappers
+// with their options (sudo -u root git, timeout 5 git). The wrapper stays
+// while the word being completed is one of its own arguments, so `sudo -`
+// still lists sudo's flags.
+func skipPrecommands(words []string) []string {
+	last := len(words) - 1
+	i := 0
+	for i < last {
+		w := words[i]
+		if reserved[w] || assignment.MatchString(w) {
+			i++
+			continue
+		}
+		pc, ok := precommands[w]
+		if !ok {
+			break
+		}
+		j := i + 1
+		for j < last && strings.HasPrefix(words[j], "-") && words[j] != "-" {
+			opt := words[j]
+			j++
+			if opt == "--" {
+				break
+			}
+			if len(opt) == 2 && strings.ContainsRune(pc.valueOpts, rune(opt[1])) {
+				j++ // the option's value
+			}
+		}
+		if w == "env" {
+			for j < last && assignment.MatchString(words[j]) {
+				j++
+			}
+		}
+		j += pc.operands
+		if j > last || (j == last && strings.HasPrefix(words[last], "-")) {
+			return words[i:] // completing the wrapper's own arguments
+		}
+		i = j
+	}
+	return words[i:]
 }
 
 // Accept returns the new left buffer after choosing value from cands. The

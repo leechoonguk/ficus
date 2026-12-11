@@ -150,19 +150,8 @@ func Fetch(cfg Config, c *Context) (*Candidates, error) {
 		return nil, err
 	}
 	if len(cands.Items) == 0 && cands.Usage == "" {
-		// carapace has no completer for this command. A dashed word asks
-		// for flags: read them from the command's --help. Otherwise offer
-		// files, like every shell does by default.
-		if cfg.HelpFlags && strings.HasPrefix(c.Current, "-") {
-			help, err := helpCandidates(cfg, c.Words[0])
-			if err != nil {
-				return nil, err
-			}
-			if help = withPrefix(help, c.FetchPrefix); len(help.Items) > 0 {
-				return help, nil
-			}
-		}
-		return fileCandidates(c.FetchPrefix), nil
+		// carapace has no completer for this command: read its --help.
+		return helpSuggestions(cfg, c)
 	}
 	return cands, nil
 }
@@ -508,7 +497,13 @@ func pathExecutables() []string {
 // fileCandidates lists the directory named by prefix ("" = cwd). Values keep
 // the typed prefix so they replace the whole word.
 func fileCandidates(prefix string) *Candidates {
-	dir := prefix
+	// A prefix ending in a dot after its directory (".", "~/.", "src/.")
+	// lists only that directory's hidden entries.
+	head, hidden := prefix, false
+	if i := strings.LastIndexAny(prefix, `/\`) + 1; prefix[i:] == "." {
+		head, hidden = prefix[:i], true
+	}
+	dir := head
 	if strings.HasPrefix(dir, "~") {
 		if home, err := os.UserHomeDir(); err == nil {
 			dir = home + dir[1:]
@@ -523,11 +518,14 @@ func fileCandidates(prefix string) *Candidates {
 		return c
 	}
 	sep := "/"
-	if strings.HasSuffix(prefix, `\`) {
+	if strings.HasSuffix(head, `\`) {
 		sep = `\`
 	}
 	for _, e := range entries {
 		name := e.Name()
+		if hidden && !strings.HasPrefix(name, ".") {
+			continue
+		}
 		isDir := e.IsDir()
 		if e.Type()&os.ModeSymlink != 0 {
 			if st, err := os.Stat(filepath.Join(dir, name)); err == nil {
@@ -539,7 +537,7 @@ func fileCandidates(prefix string) *Candidates {
 			name += sep
 			kind = ItemDir
 		}
-		c.Items = append(c.Items, Item{Value: prefix + name, Display: name, Kind: kind})
+		c.Items = append(c.Items, Item{Value: head + name, Display: name, Kind: kind})
 	}
 	// Hidden entries last, the shell convention.
 	sort.SliceStable(c.Items, func(i, j int) bool {

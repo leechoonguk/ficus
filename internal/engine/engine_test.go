@@ -29,12 +29,25 @@ func TestParseSplitsFetchPrefix(t *testing.T) {
 		{Zsh, "git commit --am", KindArgument, []string{"git", "commit", "--am"}, "--", "am"},
 		{Zsh, "ls -l", KindArgument, []string{"ls", "-l"}, "-", "l"},
 		{Zsh, "ls src/fo", KindArgument, []string{"ls", "src/fo"}, "src/", "fo"},
+		// Completers list hidden entries only when the word starts with a dot.
+		{Zsh, "cat .zs", KindArgument, []string{"cat", ".zs"}, ".", "zs"},
+		{Zsh, "cat ~/.zs", KindArgument, []string{"cat", "~/.zs"}, "~/.", "zs"},
 		{Zsh, "git log --format=on", KindArgument, []string{"git", "log", "--format=on"}, "--format=", "on"},
 		{Zsh, "./scr", KindFile, []string{"./scr"}, "./", "scr"},
 		{Zsh, "cat < no", KindFile, []string{"cat"}, "", "no"},
 		{Zsh, "echo $HO", KindVariable, []string{"echo", "$HO"}, "", "HO"},
 		{Zsh, "ls | gr", KindCommand, []string{"gr"}, "", "gr"},
 		{Bash, "x=$(git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		// Wrappers, assignments and reserved words precede the command.
+		{Zsh, "sudo git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Zsh, "sudo -u root gi", KindCommand, []string{"gi"}, "", "gi"},
+		{Zsh, "sudo -u ro", KindArgument, []string{"sudo", "-u", "ro"}, "", "ro"},
+		{Zsh, "sudo --", KindArgument, []string{"sudo", "--"}, "--", ""},
+		{Bash, "FOO=1 BAR=2 git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Zsh, "env -i FOO=1 gi", KindCommand, []string{"gi"}, "", "gi"},
+		{Zsh, "timeout -s KILL 5 git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Zsh, "if ! gi", KindCommand, []string{"gi"}, "", "gi"},
+		{Bash, "nice -n 5 nohup git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
 		{Powershell, `dir C:\Win`, KindArgument, []string{"dir", `C:\Win`}, `C:\`, "Win"},
 	}
 	for _, tt := range tests {
@@ -100,6 +113,31 @@ func TestFilterRanking(t *testing.T) {
 	}
 	if got := ms[0].Positions; len(got) != 3 || got[0] != 0 || got[1] != 2 || got[2] != 3 {
 		t.Errorf("highlight positions refer to the label: got %v", got)
+	}
+
+	// Main commands outrank low-level ones with the same prefix, and a
+	// command's own name outranks its aliases (one description, the name
+	// in it).
+	git := []Item{
+		{Value: "cherry", Tag: "low-level interrogator commands"},
+		{Value: "checkout", Tag: "main commands"},
+		{Value: "column", Tag: "low-level helper commands"},
+		{Value: "commit", Tag: "main commands"},
+		{Value: "config", Tag: "manipulator commands"},
+	}
+	if got := values(Filter(git, "", "ch", nil)); got[0] != "checkout" {
+		t.Errorf("git ch: want checkout first, got %v", got)
+	}
+	if got := values(Filter(git, "", "co", nil)); strings.Join(got, ",") != "commit,config,column,checkout" {
+		t.Errorf("git co: want main, plain, low-level, then fuzzy, got %v", got)
+	}
+	npm := []Item{
+		{Value: "rum", Tag: "commands", Description: "Run arbitrary package scripts"},
+		{Value: "run", Tag: "commands", Description: "Run arbitrary package scripts"},
+		{Value: "run-script", Tag: "commands", Description: "Run arbitrary package scripts"},
+	}
+	if got := values(Filter(npm, "", "ru", nil)); got[0] != "run" {
+		t.Errorf("npm ru: want run before its aliases, got %v", got)
 	}
 }
 
@@ -651,6 +689,35 @@ func TestParseHelp(t *testing.T) {
 	}
 }
 
+// Subcommands come from command sections (oclif, cobra, clap, Typer
+// layouts), never from examples or prose.
+func TestParseHelpCommands(t *testing.T) {
+	help := "Usage: tool [COMMAND]\n\nCOMMANDS\n" +
+		"  config         Manage configuration settings\n" +
+		"  plugin|plugins [name]   Manage plugins\n" +
+		"                 (a wrapped description line)\n" +
+		"\nMain commands:\n" +
+		"  list, ls       List things\n" +
+		"\nUseful Commands:\n" +
+		"  omp agents unpack   - Export bundled subagents\n" +
+		"\nSubcommands: mcp, serve\n" +
+		"\nEXAMPLES\n" +
+		"  tool run       an example\n"
+	var got []string
+	for _, it := range parseHelp(help) {
+		got = append(got, it.Value+"|"+it.Tag+"|"+it.Description)
+	}
+	want := []string{
+		"config|commands|Manage configuration settings",
+		"plugin|commands|Manage plugins", "plugins|commands|Manage plugins",
+		"list|main commands|List things", "ls|main commands|List things",
+		"mcp|subcommands|", "serve|subcommands|",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("parseHelp:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // --help is never run for a script: it may ignore the flag and do its work.
 // On Windows the script is a batch file, which PATH lookup finds as well.
 func TestHelpSkipsScripts(t *testing.T) {
@@ -662,7 +729,7 @@ func TestHelpSkipsScripts(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(dir, "deploy"), []byte("#!/bin/sh\ntouch "+ran+"\necho '  --force  Do it'\n"), 0o755))
 	}
 	t.Setenv("PATH", dir)
-	c, err := helpCandidates(Config{CacheDir: filepath.Join(dir, "cache"), Timeout: 5 * time.Second}, "deploy")
+	c, err := helpCandidates(Config{CacheDir: filepath.Join(dir, "cache"), Timeout: 5 * time.Second}, "deploy", nil)
 	if err != nil || len(c.Items) != 0 {
 		t.Errorf("got %+v %v", c, err)
 	}

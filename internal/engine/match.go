@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/junegunn/fzf/src/algo"
@@ -17,6 +18,8 @@ type Match struct {
 	Positions []int
 	prefix    bool // starts with the pattern, ignoring case
 	exact     bool // starts with the pattern exactly as typed
+	tier      int  // tagTier of the item's tag: main commands before low-level ones
+	alias     bool // another spelling of a command listed under its own name
 	score     int
 }
 
@@ -27,19 +30,24 @@ var initAlgo = sync.OnceFunc(func() { algo.Init("default") })
 // first, as a completion menu should list what the user is literally typing
 // before fuzzy hits, and among them those in the typed case (-L before -l
 // for "L"), then recently accepted ones (recent maps values to their
-// most-recent-first rank, see LoadRecent). An empty pattern keeps the
-// backend's order.
+// most-recent-first rank, see LoadRecent), then main commands before
+// low-level ones (tagTier) and a command's own name before its aliases
+// (aliases). An empty pattern keeps the backend's order.
 func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []Match {
 	initAlgo()
 	pat := algo.NormalizeRunes([]rune(strings.ToLower(pattern)))
 	slab := util.MakeSlab(100*1024, 2048)
 
 	matches := make([]Match, 0, len(items))
-	for _, it := range items {
+	var alias map[int]bool
+	if len(pat) > 0 {
+		alias = aliases(items)
+	}
+	for i, it := range items {
 		// Match the part of the value after the fetched prefix: that is what
 		// the pattern was typed against.
 		text := strings.TrimPrefix(it.Value, fetchPrefix)
-		m := Match{Item: it, prefix: true}
+		m := Match{Item: it, prefix: true, tier: tagTier(it.Tag), alias: alias[i]}
 		if len(pat) > 0 {
 			chars := util.ToChars([]byte(text))
 			res, _ := algo.FuzzyMatchV2(false, true, true, &chars, pat, false, slab)
@@ -72,12 +80,81 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 		if aok && ra != rb {
 			return ra < rb
 		}
+		if a.tier != b.tier {
+			return a.tier < b.tier
+		}
+		if a.alias != b.alias {
+			return b.alias
+		}
 		if a.score != b.score {
 			return a.score > b.score
 		}
 		return len(a.Value) < len(b.Value)
 	})
 	return matches
+}
+
+// tagTier orders carapace's command groups: 0 for the commands a tool
+// calls main or common ("main commands", "common commands"), 2 for those it
+// marks as secondary ("low-level helper commands", "other commands",
+// "legacy commands"), 1 for every other tag (flags, files, branches, ...).
+func tagTier(tag string) int {
+	tag = strings.ToLower(tag)
+	for _, w := range []string{"low-level", "other", "legacy", "deprecated", "plumbing", "ancillary"} {
+		if strings.Contains(tag, w) {
+			return 2
+		}
+	}
+	for _, w := range []string{"main", "common", "porcelain"} {
+		if strings.Contains(tag, w) {
+			return 0
+		}
+	}
+	return 1
+}
+
+// aliases marks the items that are other spellings of a command. Backends
+// list a command and its aliases as separate items with one description
+// (npm: run, rum, run-script "Run arbitrary package scripts"; git: add,
+// stage "Add file contents to the index"). The spelling the description
+// names as a word is the command's own name and ranks first; when the
+// description names none of them, none is marked.
+func aliases(items []Item) map[int]bool {
+	groups := map[[2]string][]int{}
+	for i, it := range items {
+		if it.Description != "" {
+			k := [2]string{it.Tag, it.Description}
+			groups[k] = append(groups[k], i)
+		}
+	}
+	marked := map[int]bool{}
+	for k, idx := range groups {
+		if len(idx) < 2 {
+			continue
+		}
+		words := map[string]bool{}
+		for _, w := range strings.FieldsFunc(strings.ToLower(k[1]), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
+		}) {
+			words[w] = true
+		}
+		named := -1
+		for _, i := range idx {
+			if words[strings.ToLower(items[i].Value)] {
+				named = i
+				break
+			}
+		}
+		if named < 0 {
+			continue
+		}
+		for _, i := range idx {
+			if i != named {
+				marked[i] = true
+			}
+		}
+	}
+	return marked
 }
 
 // CommonPrefix returns the longest prefix (case-sensitive) that every
