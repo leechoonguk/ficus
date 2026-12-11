@@ -20,6 +20,7 @@ type Match struct {
 	exact     bool // starts with the pattern exactly as typed
 	tier      int  // tagTier of the item's tag: main commands before low-level ones
 	alias     bool // another spelling of a command listed under its own name
+	known     bool // a command carapace describes (git), before ones it does not (gio)
 	score     int
 }
 
@@ -31,8 +32,9 @@ var initAlgo = sync.OnceFunc(func() { algo.Init("default") })
 // before fuzzy hits, and among them those in the typed case (-L before -l
 // for "L"), then recently accepted ones (recent maps values to their
 // most-recent-first rank, see LoadRecent), then main commands before
-// low-level ones (tagTier) and a command's own name before its aliases
-// (aliases). An empty pattern keeps the backend's order.
+// low-level ones (tagTier), a command's own name before its aliases
+// (aliases) and, in command position, commands carapace knows before
+// others. An empty pattern keeps the backend's order.
 func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []Match {
 	initAlgo()
 	pat := algo.NormalizeRunes([]rune(strings.ToLower(pattern)))
@@ -47,7 +49,7 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 		// Match the part of the value after the fetched prefix: that is what
 		// the pattern was typed against.
 		text := strings.TrimPrefix(it.Value, fetchPrefix)
-		m := Match{Item: it, prefix: true, tier: tagTier(it.Tag), alias: alias[i]}
+		m := Match{Item: it, prefix: true, tier: tagTier(it.Tag), alias: alias[i], known: it.Kind == ItemCmd && it.Description != ""}
 		if len(pat) > 0 {
 			chars := util.ToChars([]byte(text))
 			res, _ := algo.FuzzyMatchV2(false, true, true, &chars, pat, false, slab)
@@ -85,6 +87,9 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 		}
 		if a.alias != b.alias {
 			return b.alias
+		}
+		if a.known != b.known {
+			return a.known
 		}
 		if a.score != b.score {
 			return a.score > b.score

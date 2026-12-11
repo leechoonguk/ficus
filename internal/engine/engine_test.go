@@ -29,15 +29,18 @@ func TestParseSplitsFetchPrefix(t *testing.T) {
 		{Zsh, "git commit --am", KindArgument, []string{"git", "commit", "--am"}, "--", "am"},
 		{Zsh, "ls -l", KindArgument, []string{"ls", "-l"}, "-", "l"},
 		{Zsh, "ls src/fo", KindArgument, []string{"ls", "src/fo"}, "src/", "fo"},
-		// Completers list hidden entries only when the word starts with a dot.
-		{Zsh, "cat .zs", KindArgument, []string{"cat", ".zs"}, ".", "zs"},
-		{Zsh, "cat ~/.zs", KindArgument, []string{"cat", "~/.zs"}, "~/.", "zs"},
 		{Zsh, "git log --format=on", KindArgument, []string{"git", "log", "--format=on"}, "--format=", "on"},
 		{Zsh, "./scr", KindFile, []string{"./scr"}, "./", "scr"},
 		{Zsh, "cat < no", KindFile, []string{"cat"}, "", "no"},
 		{Zsh, "echo $HO", KindVariable, []string{"echo", "$HO"}, "", "HO"},
 		{Zsh, "ls | gr", KindCommand, []string{"gr"}, "", "gr"},
 		{Bash, "x=$(git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		// Inside an open substitution, also within double quotes and backticks.
+		{Zsh, `echo "$(git ch`, KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Bash, "echo `gi", KindCommand, []string{"gi"}, "", "gi"},
+		{Bash, `x="$(sudo git ch`, KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Zsh, `echo $(ls) gi`, KindArgument, []string{"echo", "$(ls)", "gi"}, "", "gi"},
+		{Zsh, `echo '$(gi`, KindArgument, []string{"echo", "$(gi"}, "", "$(gi"},
 		// Wrappers, assignments and reserved words precede the command.
 		{Zsh, "sudo git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
 		{Zsh, "sudo -u root gi", KindCommand, []string{"gi"}, "", "gi"},
@@ -48,6 +51,7 @@ func TestParseSplitsFetchPrefix(t *testing.T) {
 		{Zsh, "timeout -s KILL 5 git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
 		{Zsh, "if ! gi", KindCommand, []string{"gi"}, "", "gi"},
 		{Bash, "nice -n 5 nohup git ch", KindArgument, []string{"git", "ch"}, "", "ch"},
+		{Zsh, "sudo -e /etc/ho", KindArgument, []string{"sudoedit", "/etc/ho"}, "/etc/", "ho"},
 		{Powershell, `dir C:\Win`, KindArgument, []string{"dir", `C:\Win`}, `C:\`, "Win"},
 	}
 	for _, tt := range tests {
@@ -57,6 +61,9 @@ func TestParseSplitsFetchPrefix(t *testing.T) {
 			t.Errorf("Parse(%s, %q) = kind %d words %q fetch %q pattern %q; want kind %d words %q fetch %q pattern %q",
 				tt.shell, tt.line, c.Kind, c.Words, c.FetchPrefix, c.Pattern, tt.kind, tt.words, tt.fetch, tt.filter)
 		}
+	}
+	if got := Parse(Zsh, `echo "$(git ch`).Accept(&Candidates{}, "checkout"); got != `echo "$(git checkout ` {
+		t.Errorf("accept inside a quoted substitution: %q", got)
 	}
 }
 
@@ -156,6 +163,11 @@ func TestFilterRanking(t *testing.T) {
 	}
 	if got := values(Filter(gh, "", "s", nil)); got[0] != "skill" {
 		t.Errorf("gh s: want skill before its alias skills, got %v", got)
+	}
+	// In command position, commands carapace describes come first.
+	cmds := []Item{{Value: "gio", Kind: ItemCmd}, {Value: "git", Kind: ItemCmd, Description: "the stupid content tracker"}}
+	if got := values(Filter(cmds, "", "gi", nil)); got[0] != "git" {
+		t.Errorf("gi: want git first, got %v", got)
 	}
 }
 
@@ -714,13 +726,20 @@ func TestParseHelpCommands(t *testing.T) {
 		"  config         Manage configuration settings\n" +
 		"  plugin|plugins [name]   Manage plugins\n" +
 		"                 (a wrapped description line)\n" +
+		"  add [options] <name> <commandOrUrl>\n" +
+		"      Add a server\n" +
+		"  get <name>     Get details\n" +
+		"                 servers\n" +
 		"\nMain commands:\n" +
 		"  list, ls       List things\n" +
 		"\nUseful Commands:\n" +
 		"  omp agents unpack   - Export bundled subagents\n" +
 		"\nSubcommands: mcp, serve\n" +
 		"\nEXAMPLES\n" +
-		"  tool run       an example\n"
+		"  tool run       an example\n" +
+		"\nARGUMENTS\n" +
+		"  ACTION   Config action (show|set)\n" +
+		"  KEY      Setting key (a|b)\n"
 	var got []string
 	for _, it := range parseHelp(help) {
 		got = append(got, it.Value+"|"+it.Tag+"|"+it.Description)
@@ -728,8 +747,10 @@ func TestParseHelpCommands(t *testing.T) {
 	want := []string{
 		"config|commands|Manage configuration settings",
 		"plugin|commands|Manage plugins", "plugins|commands|Manage plugins",
+		"add|commands|Add a server", "get|commands|Get details",
 		"list|main commands|List things", "ls|main commands|List things",
 		"mcp|subcommands|", "serve|subcommands|",
+		"show|arguments|Config action", "set|arguments|Config action",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("parseHelp:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

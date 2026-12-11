@@ -129,8 +129,36 @@ func cacheKey(cfg Config, c *Context) (key []string, ttl time.Duration, extra []
 	return key, cfg.TTL, nil, true
 }
 
-// Fetch returns the unfiltered candidates for c.
+// Fetch returns the unfiltered candidates for c. For a word that starts
+// with a dot it adds the hidden entries: completers list them only for a
+// dot (.zshrc, ~/.config), while the word may also be a fuzzy query for
+// other names (.md finds README.md).
 func Fetch(cfg Config, c *Context) (*Candidates, error) {
+	cands, err := fetch(cfg, c)
+	if err != nil || (c.Kind != KindArgument && c.Kind != KindFile) || !strings.HasPrefix(c.Pattern, ".") {
+		return cands, err
+	}
+	h := *c
+	h.FetchPrefix, h.Pattern = c.FetchPrefix+".", c.Pattern[1:]
+	hidden, err := fetch(cfg, &h)
+	if err != nil {
+		return cands, nil // still loading: they show on the next key
+	}
+	out := *cands
+	out.Items = slices.Clone(cands.Items)
+	seen := map[string]bool{}
+	for _, it := range cands.Items {
+		seen[it.Value] = true
+	}
+	for _, it := range hidden.Items {
+		if !seen[it.Value] {
+			out.Items = append(out.Items, it)
+		}
+	}
+	return &out, nil
+}
+
+func fetch(cfg Config, c *Context) (*Candidates, error) {
 	if c.Kind == KindArgument && isSelf(c.Words[0]) {
 		return selfCandidates(c), nil
 	}

@@ -34,6 +34,7 @@ __ficus_held=0        # the engine hides a menu Tab would open
 __ficus_manual=0      # Tab opened the menu: show it in full while typing
 __ficus_off=0         # Esc/Ctrl-G turned the menu off for this line (Tab opens it)
 __ficus_move=''       # next-group | prev-group for the next query
+__ficus_follow_from='' # the line before Tab fell through to its own action
 __ficus_shown_lines=() __ficus_shown_endrow=0 __ficus_shown_cols=0  # frame on screen
 __ficus_drawn=0       # menu rows currently on screen
 __ficus_measured=0   # __ficus_ptext holds this line's prompt
@@ -374,7 +375,15 @@ for __ficus_km in "${__ficus_kms[@]}"; do
     __ficus_save "$__ficus_km" "${__ficus_menu_key[$__ficus_id]}"
     bind -m "$__ficus_km" -x "\"\\C-x\\C-]1$__ficus_id\": __ficus_step $__ficus_id"
   done
+  bind -m "$__ficus_km" -x '"\C-x\C-]3": __ficus_follow'
 done
+# The macro of a menu key: ficus's step, then the key's own action, and for
+# Tab a last step that follows what that action did.
+__ficus_macro() {  # id
+  local m="\\C-x\\C-]1$1\\C-x\\C-]2$1"
+  [[ ${__ficus_menu_act[$1]} == __ficus_accept ]] && m+='\C-x\C-]3'
+  printf '%s' "$m"
+}
 __ficus_step() {
   local id=$1 km act=${__ficus_menu_act[$1]} ok=0
   if __ficus_menu_valid; then
@@ -401,7 +410,17 @@ __ficus_step() {
       __ficus_bind_action "$km" "\\C-x\\C-]2$id" "${__ficus_orig[$km|${__ficus_menu_key[$id]}]}"
     done
     __ficus_close
+    [[ $act == __ficus_accept ]] && __ficus_follow_from=$READLINE_LINE
   fi
+}
+# Tab's own completion finished the word (`ompx` → `ompx `): open the next
+# word's menu, as typing would. A partial completion (no space yet) leaves
+# the key to the shell.
+__ficus_follow() {
+  local from=$__ficus_follow_from
+  __ficus_follow_from=
+  [[ -n $from && $READLINE_LINE != "$from" && $READLINE_LINE == *' ' ]] || return 0
+  __ficus_update
 }
 __ficus_bind_menu_keys() {
   [[ $__ficus_keys == menu ]] && return
@@ -409,7 +428,7 @@ __ficus_bind_menu_keys() {
   for km in "${__ficus_kms[@]}"; do
     for id in "${!__ficus_menu_key[@]}"; do
       __ficus_skip "$km" "$id" && continue
-      bind -m "$km" "\"${__ficus_menu_key[$id]}\": \"\\C-x\\C-]1$id\\C-x\\C-]2$id\""
+      bind -m "$km" "\"${__ficus_menu_key[$id]}\": \"$(__ficus_macro "$id")\""
     done
   done
   __ficus_kt_short
@@ -423,7 +442,7 @@ __ficus_bind_accept_only() {
   for km in "${__ficus_kms[@]}"; do
     for id in "${!__ficus_menu_key[@]}"; do
       [[ ${__ficus_menu_act[$id]} == __ficus_accept ]] || continue
-      bind -m "$km" "\"${__ficus_menu_key[$id]}\": \"\\C-x\\C-]1$id\\C-x\\C-]2$id\""
+      bind -m "$km" "\"${__ficus_menu_key[$id]}\": \"$(__ficus_macro "$id")\""
     done
   done
   __ficus_keys=accept

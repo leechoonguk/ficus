@@ -60,7 +60,7 @@ func helpSuggestions(cfg Config, c *Context) (*Candidates, error) {
 
 func hasCommand(c *Candidates, name string) bool {
 	for _, it := range c.Items {
-		if it.Kind == "" && it.Value == name {
+		if it.Kind == "" && it.Tag != argTag && it.Value == name {
 			return true
 		}
 	}
@@ -140,7 +140,13 @@ var (
 	// commands:", "Subcommands: a, b, c" (the list inline).
 	commandHeading = regexp.MustCompile(`(?i)^((?:[a-z]+ )*(?:sub)?commands)\s*:?\s*(.*)$`)
 	commandName    = regexp.MustCompile(`^[a-z][a-z0-9_.:-]*$`)
+	// An argument description's list of values: "Config action (list|get)".
+	argValues = regexp.MustCompile(`\(([a-z0-9][a-z0-9_-]*(?:\|[a-z0-9][a-z0-9_-]*)+)\)`)
 )
+
+// argTag tags the values parseHelp reads for the first argument; unlike
+// subcommands, they never run `cmd value --help`.
+const argTag = "arguments"
 
 // parseHelp reads the flags and subcommands of --help output. A flag line
 // is indented and starts with "-": flag spellings separated by commas or
@@ -153,11 +159,17 @@ var (
 // The value placeholder ("=<value>", " FILE") is not part of the item:
 // accepting a flag inserts it followed by a space, which parsers that take
 // "--flag=value" also accept as "--flag value". Subcommands are the lines
-// of a command section (see commandHeading), tagged with its heading:
+// of a command section (see commandHeading), tagged with its heading; a
+// description may follow on the next, deeper line:
 //
 //	COMMANDS
 //	  config         Manage configuration settings
 //	  plugin|plugins [name]  Manage plugins
+//	  add [options] <name> <commandOrUrl>
+//	      Add an MCP server
+//
+// The first argument of an ARGUMENTS section offers the values its
+// description lists: "ACTION  Config action (list|get|set)".
 func parseHelp(text string) []Item {
 	var items []Item
 	seen := map[string]bool{}
@@ -167,20 +179,28 @@ func parseHelp(text string) []Item {
 			items = append(items, it)
 		}
 	}
-	section := "" // the command section's tag, "" outside one
+	section := ""     // the command section's tag, "" outside one
+	cmdIndent := -1   // the indent of the section's command lines
+	var pending []int // items of the last command line, still without a description
+	args := -1        // the argument index in an ARGUMENTS section, -1 outside
 	for line := range strings.SplitSeq(ansiEscape.ReplaceAllString(text, ""), "\n") {
 		line = strings.TrimRight(line, "\r")
 		trimmed := strings.TrimLeft(line, " ")
 		indent := len(line) - len(trimmed)
+		if trimmed != "" && (indent <= cmdIndent || indent == 0) {
+			pending = nil
+		}
 		switch {
 		case trimmed == "":
 		case indent == 0:
-			section = ""
+			section, cmdIndent, args = "", -1, -1
 			if m := commandHeading.FindStringSubmatch(trimmed); m != nil {
 				section = strings.ToLower(m[1])
 				for _, name := range inlineCommands(m[2]) {
 					add(Item{Value: name, Tag: section})
 				}
+			} else if strings.EqualFold(strings.TrimSuffix(trimmed, ":"), "arguments") {
+				args = 0
 			}
 		case strings.HasPrefix(trimmed, "-"):
 			spec, desc := splitSpec(trimmed)
@@ -193,11 +213,38 @@ func parseHelp(text string) []Item {
 					add(Item{Value: name, Description: desc, Kind: ItemFlag})
 				}
 			}
-		case section != "" && indent <= 8: // deeper lines continue a description
+		case section != "" && cmdIndent >= 0 && indent > cmdIndent:
+			// A deeper line continues a description, or is the one the
+			// command line above left out.
+			for _, i := range pending {
+				items[i].Description = trimmed
+			}
+			pending = nil
+		case section != "" && indent <= 8:
 			spec, desc := splitSpec(trimmed)
-			for _, name := range commandSpec(spec) {
+			names := commandSpec(spec)
+			if names == nil {
+				continue
+			}
+			cmdIndent = indent
+			for _, name := range names {
+				if !seen[name] && desc == "" {
+					pending = append(pending, len(items))
+				}
 				add(Item{Value: name, Description: desc, Tag: section})
 			}
+		case args >= 0:
+			spec, desc := splitSpec(trimmed)
+			if strings.ToUpper(spec) != spec {
+				continue
+			}
+			if m := argValues.FindStringSubmatch(desc); m != nil && args == 0 {
+				what := strings.TrimSpace(strings.Replace(desc, m[0], "", 1)) // "Config action"
+				for v := range strings.SplitSeq(m[1], "|") {
+					add(Item{Value: v, Description: what, Tag: argTag})
+				}
+			}
+			args++
 		}
 	}
 	return items

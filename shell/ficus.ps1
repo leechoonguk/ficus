@@ -357,7 +357,13 @@ $__ficusAcceptBody = @'
             if ($__ficus.N -gt 0) { return }
             $__ficus.Manual = $false
         }
-        __FicusClose; __FicusFallthrough $chord $key $arg; return
+        __FicusClose; __FicusFallthrough $chord $key $arg
+        # The chord's own completion finished the word (`ompx` → `ompx `):
+        # open the next word's menu, as typing would. A cycling completion
+        # (no space yet) keeps the chord.
+        $after, $at = __FicusState
+        if ($after -ne $line -and $after.EndsWith(' ') -and $at -eq $after.Length -and $__ficus.Auto -and -not $__ficus.Off) { __FicusRefresh }
+        return
     }
     # With nothing picked, Tab first inserts what all matches share.
     $flags = @('accept', '--shell', 'pwsh', '--sel', $__ficus.Sel)

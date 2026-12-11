@@ -265,8 +265,9 @@ _ficus_accept() {
     _ficus_fallthrough
     # The key's own completion finished the word (`ompx` → `ompx `): open
     # the next word's menu. LASTWIDGET now names that completion widget, so
-    # pre-redraw would not.
-    if [[ $BUFFER != "$before" ]] && _ficus_at_end && (( __ficus_cfg_auto && ! __ficus_off )); then
+    # pre-redraw would not. A partial completion (no space yet) leaves the
+    # key to the shell, so its own menu keeps cycling.
+    if [[ $BUFFER != "$before" && $BUFFER == *' ' ]] && _ficus_at_end && (( __ficus_cfg_auto && ! __ficus_off )); then
       __ficus_last=$BUFFER
       _ficus_request
     fi

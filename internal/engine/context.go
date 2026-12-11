@@ -86,15 +86,22 @@ const separators = "/=,:"
 
 // Parse builds the completion context for the text left of the cursor.
 func Parse(shell Shell, lbuffer string) *Context {
+	if shell != Powershell {
+		// Complete inside an open $(...) or `...` as a command of its own,
+		// also within double quotes, where the lexer sees one word.
+		if p := openSubstitution(lbuffer); p >= 0 {
+			c := Parse(shell, lbuffer[p:])
+			c.head = lbuffer[:p] + c.head
+			return c
+		}
+	}
 	sh := shlex.Complete(lbuffer, shell.format())
 	c := &Context{Shell: shell, sh: sh, Words: sh.Words, Current: sh.CurrentWord}
 	if len(c.Words) == 0 {
 		c.Words = []string{""}
 	}
 	if shell != Powershell {
-		all := c.Words
-		c.Words = skipPrecommands(all)
-		c.Prefix = all[:len(all)-len(c.Words)]
+		c.Prefix, c.Words = skipPrecommands(c.Words)
 	}
 
 	// Span counts runes, one per invalid UTF-8 byte; slice by bytes so such
@@ -134,13 +141,57 @@ func Parse(shell Shell, lbuffer string) *Context {
 			cut = 2
 		}
 	}
-	if (c.Kind == KindArgument || c.Kind == KindFile) && strings.HasPrefix(c.Current[cut:], ".") {
-		// Completers list hidden entries only for a word that starts with
-		// a dot (.zshrc, ~/.config), so the dot is part of the fetch.
-		cut++
-	}
 	c.FetchPrefix, c.Pattern = c.Current[:cut], c.Current[cut:]
 	return c
+}
+
+// openSubstitution returns the offset just inside the innermost command
+// substitution ($(...) or `...`) still open at the end of s, or -1. Single
+// quotes hide substitutions; $(( is arithmetic, not a command.
+func openSubstitution(s string) int {
+	type frame struct {
+		start int  // offset after the opener; -1 for a plain parenthesis
+		tick  bool // a backtick substitution
+		dq    bool // the double-quote state around the opener
+	}
+	var stack []frame
+	sq, dq := false, false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case sq:
+			sq = ch != '\''
+		case ch == '\\':
+			i++
+		case ch == '\'' && !dq:
+			sq = true
+		case ch == '"':
+			dq = !dq
+		case ch == '$' && strings.HasPrefix(s[i:], "$(") && !strings.HasPrefix(s[i:], "$(("):
+			stack = append(stack, frame{start: i + 2, dq: dq})
+			dq = false
+			i++
+		case ch == '`':
+			if n := len(stack); n > 0 && stack[n-1].tick {
+				dq, stack = stack[n-1].dq, stack[:n-1]
+			} else {
+				stack = append(stack, frame{start: i + 1, tick: true, dq: dq})
+				dq = false
+			}
+		case ch == '(' && !dq:
+			stack = append(stack, frame{start: -1})
+		case ch == ')' && !dq:
+			if n := len(stack); n > 0 && !stack[n-1].tick {
+				dq, stack = stack[n-1].dq, stack[:n-1]
+			}
+		}
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		if stack[i].start >= 0 {
+			return stack[i].start
+		}
+	}
+	return -1
 }
 
 // precommands are the words that run the command after them: reserved
@@ -167,12 +218,13 @@ var (
 	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 )
 
-// skipPrecommands drops what precedes the command a completer should see:
-// assignments (FOO=1 git), reserved words (if git, { git) and wrappers
+// skipPrecommands splits off what precedes the command a completer should
+// see: assignments (FOO=1 git), reserved words (if git, { git) and wrappers
 // with their options (sudo -u root git, timeout 5 git). The wrapper stays
 // while the word being completed is one of its own arguments, so `sudo -`
-// still lists sudo's flags.
-func skipPrecommands(words []string) []string {
+// still lists sudo's flags. `sudo -e` edits files: it completes as
+// sudoedit.
+func skipPrecommands(words []string) (prefix, command []string) {
 	last := len(words) - 1
 	i := 0
 	for i < last {
@@ -185,13 +237,14 @@ func skipPrecommands(words []string) []string {
 		if !ok {
 			break
 		}
-		j := i + 1
+		j, edit := i+1, false
 		for j < last && strings.HasPrefix(words[j], "-") && words[j] != "-" {
 			opt := words[j]
 			j++
 			if opt == "--" {
 				break
 			}
+			edit = edit || (w == "sudo" && (opt == "-e" || opt == "--edit"))
 			if len(opt) == 2 && strings.ContainsRune(pc.valueOpts, rune(opt[1])) {
 				j++ // the option's value
 			}
@@ -203,11 +256,14 @@ func skipPrecommands(words []string) []string {
 		}
 		j += pc.operands
 		if j > last || (j == last && strings.HasPrefix(words[last], "-")) {
-			return words[i:] // completing the wrapper's own arguments
+			return words[:i], words[i:] // completing the wrapper's own arguments
+		}
+		if edit {
+			return words[:j], append([]string{"sudoedit"}, words[j:]...)
 		}
 		i = j
 	}
-	return words[i:]
+	return words[:i], words[i:]
 }
 
 // Accept returns the new left buffer after choosing value from cands. The
