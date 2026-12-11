@@ -238,9 +238,14 @@ func carapaceCandidates(cfg Config, c *Context) (*Candidates, error) {
 	return cands, nil
 }
 
+// cacheFormat names what a cache entry holds. Raise it when that changes
+// (2: unknown commands marked, --help subcommands), so entries an older
+// ficus wrote, kept for up to a day, are not read as the new format.
+const cacheFormat = "2"
+
 // cachePath is where the candidates for key are cached.
 func cachePath(cfg Config, key []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(key, "\x00")))
+	sum := sha256.Sum256([]byte(cacheFormat + "\x00" + strings.Join(key, "\x00")))
 	return filepath.Join(cfg.CacheDir, hex.EncodeToString(sum[:12])+".json")
 }
 
