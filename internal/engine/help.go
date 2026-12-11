@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -103,10 +104,32 @@ func helpCandidates(cfg Config, name string, subs []string) (*Candidates, error)
 		cmd := exec.CommandContext(ctx, path, append(slices.Clone(subs), "--help")...)
 		cmd.Stdin = nil // /dev/null: nothing waits for input
 		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb", "COLUMNS=200", "PAGER=cat")
-		out, _ := cmd.CombinedOutput() // many print help to stderr, exit non-zero
-		return &Candidates{Items: parseHelp(string(out))}, nil
+		// Many print help to stderr and exit non-zero. A program that
+		// ignores --help and streams output (yes) is cut off at the cap.
+		var out capped
+		cmd.Stdout, cmd.Stderr = &out, &out
+		_ = cmd.Run()
+		return &Candidates{Items: parseHelp(string(out.buf))}, nil
 	})
 }
+
+// helpCap bounds the --help output read; real help texts are a few KiB.
+const helpCap = 1 << 20
+
+// capped keeps the first helpCap bytes written to it and then fails the
+// write, which ends the copy from the program's output.
+type capped struct{ buf []byte }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if len(c.buf)+len(p) > helpCap {
+		c.buf = append(c.buf, p[:helpCap-len(c.buf)]...)
+		return 0, errHelpCap
+	}
+	c.buf = append(c.buf, p...)
+	return len(p), nil
+}
+
+var errHelpCap = errors.New("--help output over the cap")
 
 var (
 	ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)

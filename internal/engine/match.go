@@ -94,30 +94,30 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 	return matches
 }
 
-// tagTier orders carapace's command groups: 0 for the commands a tool
-// calls main or common ("main commands", "common commands"), 2 for those it
-// marks as secondary ("low-level helper commands", "other commands",
-// "legacy commands"), 1 for every other tag (flags, files, branches, ...).
+// tagTier orders carapace's command groups by the words of the tag: 0 for
+// the commands a tool calls main or common ("main commands", "common
+// commands"), 2 for those it marks as secondary ("low-level helper
+// commands", "legacy commands"), 1 for every other tag (flags, files,
+// branches, and "other commands", carapace's tag for ungrouped commands).
 func tagTier(tag string) int {
-	tag = strings.ToLower(tag)
-	for _, w := range []string{"low-level", "other", "legacy", "deprecated", "plumbing", "ancillary"} {
-		if strings.Contains(tag, w) {
+	tier := 1
+	for _, w := range strings.Fields(strings.ToLower(tag)) {
+		switch w {
+		case "low-level", "legacy", "deprecated", "plumbing", "ancillary":
 			return 2
+		case "main", "common", "porcelain":
+			tier = 0
 		}
 	}
-	for _, w := range []string{"main", "common", "porcelain"} {
-		if strings.Contains(tag, w) {
-			return 0
-		}
-	}
-	return 1
+	return tier
 }
 
 // aliases marks the items that are other spellings of a command. Backends
 // list a command and its aliases as separate items with one description
 // (npm: run, rum, run-script "Run arbitrary package scripts"; git: add,
-// stage "Add file contents to the index"). The spelling the description
-// names as a word is the command's own name and ranks first; when the
+// stage "Add file contents to the index"). The shortest spelling the
+// description names as a word, also in the plural ("skill" for "manage
+// skills"), is the command's own name and ranks first; when the
 // description names none of them, none is marked.
 func aliases(items []Item) map[int]bool {
 	groups := map[[2]string][]int{}
@@ -140,9 +140,9 @@ func aliases(items []Item) map[int]bool {
 		}
 		named := -1
 		for _, i := range idx {
-			if words[strings.ToLower(items[i].Value)] {
+			v := strings.ToLower(items[i].Value)
+			if (words[v] || words[v+"s"]) && (named < 0 || len(v) < len(items[named].Value)) {
 				named = i
-				break
 			}
 		}
 		if named < 0 {

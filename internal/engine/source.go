@@ -71,6 +71,9 @@ type Candidates struct {
 	// Verbatim values are already quoted for the shell (they come from the
 	// shell's own completer) and are inserted as they are.
 	Verbatim bool `json:"-"`
+	// Unknown: carapace has no completer for the command (it printed
+	// nothing), as opposed to one with nothing to offer here (pbcopy, yes).
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // NoSpace reports whether accepting v should keep the cursor in the word.
@@ -149,9 +152,12 @@ func Fetch(cfg Config, c *Context) (*Candidates, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(cands.Items) == 0 && cands.Usage == "" {
+	if cands.Unknown {
 		// carapace has no completer for this command: read its --help.
 		return helpSuggestions(cfg, c)
+	}
+	if len(cands.Items) == 0 && cands.Usage == "" {
+		return fileCandidates(c.FetchPrefix), nil
 	}
 	return cands, nil
 }
@@ -212,10 +218,10 @@ func carapaceCandidates(cfg Config, c *Context) (*Candidates, error) {
 			return nil, err // backend missing or not executable
 		}
 	}
-	cands := &Candidates{}
 	if len(bytes.TrimSpace(out)) == 0 {
-		return cands, nil // unknown command
+		return &Candidates{Unknown: true}, nil
 	}
+	cands := &Candidates{}
 	if err := json.Unmarshal(out, cands); err != nil {
 		return nil, err
 	}

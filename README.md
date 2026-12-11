@@ -4,10 +4,10 @@ A Fig-style **as-you-type completion menu** drawn inside the terminal. It runs o
 
 ![ficus demo: git subcommand and branch menus, ls flags, the Ctrl-Space picker](docs/demo.gif)
 
-The recording above (zsh, 24 seconds):
+The recording above (zsh, 23 seconds):
 
-- Typing `git ch` opens a menu of subcommands with descriptions; the first item is highlighted.
-- Down picks `checkout`; Tab completes it and opens the next word's menu: branches and tags, grouped.
+- Typing `git ch` opens a menu of subcommands with descriptions; the first item, `checkout`, is highlighted.
+- Tab completes it and opens the next word's menu: branches and tags, grouped.
 - Typing `fe` and Enter completes `feature/login`; a second Enter runs the line.
 - `ls -` lists the flags with their descriptions.
 - Ctrl-Space after `cat ` opens a fuzzy picker with a file preview.

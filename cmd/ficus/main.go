@@ -239,7 +239,7 @@ func run(args []string, out io.Writer) error {
 			// command. Tab still opens it (held).
 			menu, held = engine.Menu{}, len(matches) > 0
 		}
-		if slices.Contains(s.DisableFor, ctx.Words[0]) {
+		if slices.Contains(s.DisableFor, ctx.Words[0]) || slices.ContainsFunc(ctx.Prefix, func(w string) bool { return slices.Contains(s.DisableFor, w) }) {
 			menu, held = engine.Menu{}, false // disable_for: no menu for this command
 		}
 		if *ghost && ghostOK && menu.Count > 0 && !(opts.RunRow && *unselected) {

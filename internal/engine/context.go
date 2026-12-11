@@ -63,6 +63,9 @@ type Context struct {
 	// Words of the current command (pipeline segment or innermost $(...)),
 	// dequoted. The last element is the word being completed.
 	Words []string
+	// Prefix holds the words before the command that Words leaves out:
+	// assignments, reserved words and wrappers (FOO=1, if, sudo -u root).
+	Prefix []string
 	// Current is the dequoted word being completed.
 	Current string
 	// FetchPrefix is the head of Current that candidates are fetched for:
@@ -89,7 +92,9 @@ func Parse(shell Shell, lbuffer string) *Context {
 		c.Words = []string{""}
 	}
 	if shell != Powershell {
-		c.Words = skipPrecommands(c.Words)
+		all := c.Words
+		c.Words = skipPrecommands(all)
+		c.Prefix = all[:len(all)-len(c.Words)]
 	}
 
 	// Span counts runes, one per invalid UTF-8 byte; slice by bytes so such
@@ -142,7 +147,7 @@ func Parse(shell Shell, lbuffer string) *Context {
 // words, and wrappers with the options that take a value (as a separate
 // word) and the operands before the command (timeout's duration).
 var (
-	reserved    = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true, "do": true, "!": true, "{": true, "time": true, "coproc": true, "noglob": true, "nocorrect": true, "builtin": true}
+	reserved    = map[string]bool{"if": true, "then": true, "else": true, "elif": true, "while": true, "until": true, "do": true, "!": true, "{": true, "coproc": true, "noglob": true, "nocorrect": true, "builtin": true}
 	precommands = map[string]struct {
 		valueOpts string // single-letter options that take the next word
 		operands  int    // words before the command
@@ -151,6 +156,7 @@ var (
 		"doas":       {valueOpts: "uC"},
 		"env":        {valueOpts: "uCPS"},
 		"nohup":      {},
+		"time":       {}, // time -p
 		"nice":       {valueOpts: "n"},
 		"timeout":    {valueOpts: "sk", operands: 1},
 		"command":    {},

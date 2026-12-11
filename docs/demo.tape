@@ -18,11 +18,10 @@ Enter
 Sleep 1s
 Show
 
-# Subcommands with descriptions while typing; the first item is highlighted.
+# Subcommands with descriptions while typing; the first item (checkout) is
+# highlighted.
 Type "git ch"
-Sleep 1.8s
-Down
-Sleep 1s
+Sleep 2.4s
 # Tab completes and opens the next word's menu: branches and tags, grouped.
 Tab
 Sleep 2.2s

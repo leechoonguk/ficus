@@ -139,6 +139,24 @@ func TestFilterRanking(t *testing.T) {
 	if got := values(Filter(npm, "", "ru", nil)); got[0] != "run" {
 		t.Errorf("npm ru: want run before its aliases, got %v", got)
 	}
+	// "other commands" is carapace's tag for ungrouped commands, not a
+	// demotion; "maintenance" is not "main".
+	kube := []Item{
+		{Value: "label", Tag: "basic commands"},
+		{Value: "logs", Tag: "other commands"},
+		{Value: "lint", Tag: "maintenance commands"},
+	}
+	if got := values(Filter(kube, "", "l", nil)); strings.Join(got, ",") != "logs,lint,label" {
+		t.Errorf("tiers by tag word: got %v", got)
+	}
+	// The description may name the command in the plural.
+	gh := []Item{
+		{Value: "skills", Tag: "other commands", Description: "Install and manage agent skills (preview)"},
+		{Value: "skill", Tag: "other commands", Description: "Install and manage agent skills (preview)"},
+	}
+	if got := values(Filter(gh, "", "s", nil)); got[0] != "skill" {
+		t.Errorf("gh s: want skill before its alias skills, got %v", got)
+	}
 }
 
 func values(ms []Match) []string {
