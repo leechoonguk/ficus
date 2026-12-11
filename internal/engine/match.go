@@ -21,6 +21,7 @@ type Match struct {
 	tier      int  // tagTier of the item's tag: main commands before low-level ones
 	alias     bool // another spelling of a command listed under its own name
 	known     bool // a command carapace describes (git), before ones it does not (gio)
+	whole     bool // the whole value as typed (sh, not shasum)
 	score     int
 }
 
@@ -30,11 +31,12 @@ var initAlgo = sync.OnceFunc(func() { algo.Init("default") })
 // (as Fig does: "REA" finds "react/") and diacritics. Prefix matches rank
 // first, as a completion menu should list what the user is literally typing
 // before fuzzy hits, and among them those in the typed case (-L before -l
-// for "L"), then recently accepted ones (recent maps values to their
-// most-recent-first rank, see LoadRecent), then main commands before
-// low-level ones (tagTier), a command's own name before its aliases
-// (aliases) and, in command position, commands carapace knows before
-// others. An empty pattern keeps the backend's order.
+// for "L"), the value typed in full (sh before shasum), then recently
+// accepted ones (recent maps values to their most-recent-first rank, see
+// LoadRecent), then main commands before low-level ones (tagTier), a
+// command's own name before its aliases (aliases) and, among commands,
+// those carapace knows before others. An empty pattern keeps the
+// backend's order.
 func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []Match {
 	initAlgo()
 	pat := algo.NormalizeRunes([]rune(strings.ToLower(pattern)))
@@ -59,6 +61,7 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 			m.score = res.Score
 			m.prefix = strings.HasPrefix(strings.ToLower(text), strings.ToLower(pattern))
 			m.exact = strings.HasPrefix(text, pattern)
+			m.whole = text == pattern
 			m.Positions = highlight(it.Label(), pat, slab)
 		}
 		matches = append(matches, m)
@@ -74,6 +77,9 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 		if a.exact != b.exact {
 			return a.exact
 		}
+		if a.whole != b.whole {
+			return a.whole
+		}
 		ra, aok := recent[a.Value]
 		rb, bok := recent[b.Value]
 		if aok != bok {
@@ -88,7 +94,7 @@ func Filter(items []Item, fetchPrefix, pattern string, recent map[string]int) []
 		if a.alias != b.alias {
 			return b.alias
 		}
-		if a.known != b.known {
+		if a.known != b.known && a.Kind == ItemCmd && b.Kind == ItemCmd {
 			return a.known
 		}
 		if a.score != b.score {

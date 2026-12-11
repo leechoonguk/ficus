@@ -169,6 +169,21 @@ func TestFilterRanking(t *testing.T) {
 	if got := values(Filter(cmds, "", "gi", nil)); got[0] != "git" {
 		t.Errorf("gi: want git first, got %v", got)
 	}
+	// The name typed in full stays first, and builtins, aliases and
+	// functions are not commands carapace "does not know".
+	shadow := []Item{
+		{Value: "shasum", Kind: ItemCmd, Description: "Print or Check SHA Checksums"},
+		{Value: "sh", Kind: ItemCmd},
+		{Value: "readlink", Kind: ItemCmd, Description: "print resolved symbolic links"},
+		{Value: "read", Kind: ItemBuiltin},
+		{Value: "rd", Kind: ItemAlias},
+	}
+	if got := values(Filter(shadow, "", "sh", nil)); got[0] != "sh" {
+		t.Errorf("sh: want sh first, got %v", got)
+	}
+	if got := values(Filter(shadow, "", "rea", nil)); got[0] != "read" {
+		t.Errorf("rea: want the builtin read before readlink, got %v", got)
+	}
 }
 
 func values(ms []Match) []string {
